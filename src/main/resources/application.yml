@@ -3,6 +3,10 @@ spring:
     name: yape-plin-reconciliation-api
   profiles:
     default: dev
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
 ---
 spring:
   config:
@@ -12,6 +16,9 @@ spring:
     url: jdbc:h2:mem:reconciliationdb
     username: sa
     password: ""
+  h2:
+    console:
+      enabled: true
 ---
 spring:
   config:

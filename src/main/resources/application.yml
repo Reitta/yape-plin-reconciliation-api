@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: yape-plin-reconciliation-api
+  profiles:
+    default: dev
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+  datasource:
+    url: jdbc:h2:mem:reconciliationdb
+    username: sa
+    password: ""
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: "${DB_URL}"
+    username: "${DB_USER}"
+    password: "${DB_PASSWORD}"

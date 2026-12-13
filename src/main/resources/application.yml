@@ -8,9 +8,6 @@ spring:
     hibernate:
       ddl-auto: validate
 app:
-  security:
-    jwt:
-      secret: "${JWT_SECRET}"
   webhook:
     default-merchant-ruc: "20601234567"
 ---
@@ -25,6 +22,10 @@ spring:
   h2:
     console:
       enabled: true
+app:
+  security:
+    jwt:
+      secret: "${JWT_SECRET:dev-super-secret-jwt-key-32-bytes-minimum-2026}"
 ---
 spring:
   config:
@@ -34,3 +35,7 @@ spring:
     url: "${DB_URL}"
     username: "${DB_USER}"
     password: "${DB_PASSWORD}"
+app:
+  security:
+    jwt:
+      secret: "${JWT_SECRET}"

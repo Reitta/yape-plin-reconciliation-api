@@ -1,5 +1,7 @@
 package com.reitta.reconciliation.exception;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import jakarta.validation.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -20,14 +22,25 @@ public class GlobalExceptionHandler {
         Map<String, String> errors = new TreeMap<>();
         exception.getBindingResult().getFieldErrors().forEach(error ->
                 errors.putIfAbsent(error.getField(), error.getDefaultMessage()));
+        return validationProblem(errors);
+    }
 
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ProblemDetail handleConstraintViolations(ConstraintViolationException exception) {
+        Map<String, String> errors = new TreeMap<>();
+        exception.getConstraintViolations().forEach(error ->
+                errors.putIfAbsent(error.getPropertyPath().toString(), error.getMessage()));
+        return validationProblem(errors);
+    }
+
+    private static ProblemDetail validationProblem(Map<String, String> errors) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST, "Uno o más campos de la solicitud son inválidos.");
         problem.setProperty("errors", errors);
         return problem;
     }
 
-    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ExceptionHandler({HttpMessageNotReadableException.class, JsonProcessingException.class})
     public ProblemDetail handleUnreadableBody() {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "El cuerpo JSON es inválido.");
     }

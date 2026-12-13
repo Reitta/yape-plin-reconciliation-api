@@ -100,4 +100,13 @@ public class PaymentOrder {
     public LocalDateTime getPaidAt() {
         return paidAt;
     }
+
+    public void markPaid(LocalDateTime paidAt) {
+        this.status = OrderStatus.PAID;
+        this.paidAt = paidAt;
+    }
+
+    public void markDiscrepancy() {
+        status = OrderStatus.DISCREPANCY;
+    }
 }

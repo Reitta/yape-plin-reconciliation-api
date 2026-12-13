@@ -7,4 +7,6 @@ import java.util.Optional;
 
 public interface MerchantRepository extends JpaRepository<Merchant, Long> {
     Optional<Merchant> findByRuc(String ruc);
+    Optional<Merchant> findByRucAndActiveTrue(String ruc);
+    boolean existsByRucAndActiveTrue(String ruc);
 }

@@ -4,20 +4,29 @@ import com.reitta.reconciliation.dto.PaymentTransactionResponse;
 import com.reitta.reconciliation.dto.PaymentWebhookRequest;
 import com.reitta.reconciliation.dto.ReconciliationLogResponse;
 import com.reitta.reconciliation.dto.ReconciliationResultResponse;
+import com.reitta.reconciliation.dto.ReconciliationSummaryResponse;
 import com.reitta.reconciliation.entity.OrderStatus;
 import com.reitta.reconciliation.entity.PaymentOrder;
+import com.reitta.reconciliation.entity.PaymentProvider;
 import com.reitta.reconciliation.entity.PaymentTransaction;
 import com.reitta.reconciliation.entity.ReconciliationLog;
 import com.reitta.reconciliation.entity.ReconciliationStatus;
 import com.reitta.reconciliation.repository.PaymentOrderRepository;
 import com.reitta.reconciliation.repository.PaymentTransactionRepository;
 import com.reitta.reconciliation.repository.ReconciliationLogRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -39,16 +48,20 @@ public class ReconciliationService {
     }
 
     @Transactional
-    public ReconciliationResultResponse processWebhook(PaymentWebhookRequest request, String rawPayload) {
+    public ReconciliationResultResponse processWebhook(PaymentWebhookRequest request, String rawPayload, Long merchantId) {
         // Lock before reading, including when the operation has no transaction row yet.
         transactions.lockOperationBucket(Math.floorMod(request.operationCode().hashCode(), OPERATION_LOCK_BUCKETS));
         Optional<PaymentTransaction> existing = transactions.findByOperationCode(request.operationCode());
         if (existing.isPresent()) {
-            return recordReplay(existing.get());
+            PaymentTransaction transaction = existing.get();
+            if (transaction.getOrder() != null && !transaction.getOrder().getMerchant().getId().equals(merchantId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "El código de operación ya fue procesado.");
+            }
+            return recordReplay(transaction);
         }
 
         String orderCode = StringUtils.hasText(request.orderCode()) ? request.orderCode().strip() : null;
-        PaymentOrder order = orderCode == null ? null : orders.findForReconciliation(orderCode).orElse(null);
+        PaymentOrder order = orderCode == null ? null : orders.findForReconciliation(orderCode, merchantId).orElse(null);
         OrderStatus previousStatus = order == null ? null : order.getStatus();
         ReconciliationStatus result;
         String message;
@@ -108,6 +121,40 @@ public class ReconciliationService {
                         log.getId(), log.getTransactionId(), log.getOrderCode(), log.getPreviousStatus(),
                         log.getNewStatus(), log.getNotes(), log.getCreatedAt()))
                 .toList();
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ReconciliationSummaryResponse summarize(LocalDate date) {
+        LocalDateTime start = date.atStartOfDay();
+        LocalDateTime end = date.plusDays(1).atStartOfDay();
+
+        long totalOrders = 0;
+        BigDecimal totalExpectedAmount = BigDecimal.ZERO;
+        Map<OrderStatus, Long> ordersByStatus = new EnumMap<>(OrderStatus.class);
+        for (var total : orders.summarizeByStatus(start, end)) {
+            totalOrders += total.getOrderCount();
+            totalExpectedAmount = totalExpectedAmount.add(total.getExpectedAmount());
+            ordersByStatus.put(total.getStatus(), total.getOrderCount());
+        }
+
+        Map<PaymentProvider, BigDecimal> matchedByProvider = new EnumMap<>(PaymentProvider.class);
+        for (PaymentProvider provider : PaymentProvider.values()) {
+            matchedByProvider.put(provider, BigDecimal.ZERO);
+        }
+        BigDecimal totalMatchedAmount = BigDecimal.ZERO;
+        for (var total : transactions.sumAmountsByProvider(ReconciliationStatus.MATCHED, start, end)) {
+            matchedByProvider.put(total.getProvider(), total.getAmount());
+            totalMatchedAmount = totalMatchedAmount.add(total.getAmount());
+        }
+
+        BigDecimal discrepancies = transactions.sumDiscrepancies(ReconciliationStatus.AMOUNT_MISMATCH, start, end);
+        long duplicateAttempts = logs.countByNewStatusAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+                ReconciliationStatus.DUPLICATE.name(), start, end);
+        return new ReconciliationSummaryResponse(date, totalOrders,
+                ordersByStatus.getOrDefault(OrderStatus.PAID, 0L),
+                ordersByStatus.getOrDefault(OrderStatus.PENDING, 0L),
+                ordersByStatus.getOrDefault(OrderStatus.DISCREPANCY, 0L),
+                totalExpectedAmount, totalMatchedAmount, discrepancies, duplicateAttempts, matchedByProvider);
     }
 
     private static String linkedOrderCode(PaymentTransaction transaction) {
